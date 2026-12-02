@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blockwild — Voxel Sandbox</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#9bd5f7;color:#fff;font:15px system-ui}canvas{display:block}#panel{position:fixed;inset:0;display:grid;place-items:center;background:#14223699;z-index:2}#panel[hidden]{display:none}article{text-align:center;background:#101c2bee;border:1px solid #ffffff44;padding:36px;border-radius:20px;max-width:90vw}h1{font-size:clamp(36px,8vw,72px);line-height:1;margin:8px 0 16px;letter-spacing:-.06em}p{color:#d4e5ef}button{background:#c9f58a;color:#173217;border:0;border-radius:10px;padding:12px 24px;font:700 16px system-ui;cursor:pointer}#cross,#bar,#tip{position:fixed;pointer-events:none;text-shadow:0 2px 3px #000}#cross{top:50%;left:50%;transform:translate(-50%,-50%);font-size:25px}#bar{bottom:22px;left:50%;transform:translateX(-50%);display:flex;gap:6px}.slot{background:#152131d9;border:2px solid #ffffff50;border-radius:8px;padding:8px;text-align:center;min-width:55px}.slot.on{border-color:#e4ffb9;background:#34482d}.slot i{display:block;margin:3px auto;width:19px;height:19px;border-radius:3px}#tip{top:12px;left:16px}
+</style>
+<div id="tip">BLOCKWILD · Creative sandbox</div><div id="cross">+</div><div id="bar"></div><div id="panel"><article><small>AN ORIGINAL VOXEL SANDBOX</small><h1>Blockwild</h1><p>Explore wooded hills, mine blocks, and build whatever you like.</p><button id="play">Enter world</button><p>Keyboard + mouse · WASD move · Space jump · Esc pause<br>Left click mine · Right click place · 1–6 or scroll selects blocks</p><p id="status">World edits are saved in this browser when storage is available.</p></article></div>
+<script type="module">
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+const $=id=>document.getElementById(id), scene=new T.Scene(), sky=0xa7d7f3;
+scene.background=new T.Color(sky);scene.fog=new T.Fog(sky,25,61);
+const camera=new T.PerspectiveCamera(73,innerWidth/innerHeight,.05,110), renderer=new T.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));document.body.prepend(renderer.domElement);
+scene.add(new T.HemisphereLight(0xfff4df,0x8293ab,2));const sun=new T.DirectionalLight(0xffead1,2.4);sun.position.set(-20,35,12);scene.add(sun);
+const types=[['Grass',0x69a74b],['Dirt',0x94613c],['Stone',0x89949c],['Wood',0x795335],['Leaves',0x428258],['Sand',0xdaca91]], world=new Map(), limit=25, saveKey='blockwild-edits-v1';
+const key=(x,y,z)=>`${x},${y},${z}`, get=(x,y,z)=>world.get(key(x,y,z)), put=(x,y,z,t)=>world.set(key(x,y,z),t);
+const hash=(x,y,z)=>{const a=Math.sin(x*127.1+y*311.7+z*74.7)*43758.5453;return a-Math.floor(a)};
+function height(x,z){return Math.floor(6+2*Math.sin(x*.19)+1.9*Math.cos(z*.23)+1.2*Math.sin((x+z)*.34))}
+for(let x=-limit;x<=limit;x++)for(let z=-limit;z<=limit;z++){
+ const h=height(x,z);for(let y=0;y<=h;y++)put(x,y,z,y===h?(h<4?5:0):y>=h-2?(h<4?5:1):2);
+}
+for(let x=-limit+2;x<=limit-2;x++)for(let z=-limit+2;z<=limit-2;z++){
+ const h=height(x,z);if(h<5||Math.hypot(x,z)<5||hash(x,19,z)<.982)continue;
+ const top=h+3+Math.floor(hash(x,4,z)*2);
+ for(let y=h+1;y<=top;y++)put(x,y,z,3);
+ for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++)for(let dy=-1;dy<=1;dy++){
+  const y=top+dy;if(Math.abs(dx)+Math.abs(dz)+Math.abs(dy)<=3&&get(x+dx,y,z+dz)===undefined)put(x+dx,y,z+dz,4);
+ }
+}
+let edits={};try{edits=JSON.parse(localStorage.getItem(saveKey)||'{}')||{};}catch{}
+for(const [k,v] of Object.entries(edits)){if(v===null)world.delete(k);else if(Number.isInteger(v)&&types[v])world.set(k,v)}
+const dirs=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]], cube=new T.BoxGeometry(), material=new T.MeshLambertMaterial(), matrix=new T.Matrix4(), color=new T.Color();let mesh;
+function rebuild(){
+ const visible=[];for(const [k,t] of world){const [x,y,z]=k.split(',').map(Number);if(dirs.some(([a,b,c])=>get(x+a,y+b,z+c)===undefined))visible.push([x,y,z,t]);}
+ if(mesh){scene.remove(mesh);mesh.dispose()}
+ mesh=new T.InstancedMesh(cube,material,visible.length);
+ visible.forEach(([x,y,z,t],i)=>{matrix.makeTranslation(x+.5,y+.5,z+.5);mesh.setMatrixAt(i,matrix);color.setHex(types[t][1]).multiplyScalar(.82+.24*hash(x,y,z));mesh.setColorAt(i,color)});scene.add(mesh);
+}
+rebuild();
+const feet=new T.Vector3(), direction=new T.Vector3(), focus=new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(1.015,1.015,1.015)),new T.LineBasicMaterial({color:0xffffff}));scene.add(focus);focus.visible=false;
+const keys=new Set(), radius=.29, body=1.76;let vy=0, grounded=false, yaw=0, pitch=0, selected=0, locked=false;
+function respawn(){let y=height(0,0)+1;while(get(0,y,0)!==undefined||get(0,y+1,0)!==undefined)y++;feet.set(.5,y+.01,.5);vy=0;grounded=false}
+respawn();camera.rotation.order='YXZ';
+function collides(p){
+ for(let x=Math.floor(p.x-radius);x<=Math.floor(p.x+radius);x++)for(let z=Math.floor(p.z-radius);z<=Math.floor(p.z+radius);z++)for(let y=Math.floor(p.y+1e-5);y<=Math.floor(p.y+body-1e-5);y++)if(get(x,y,z)!==undefined)return true;return false;
+}
+function move(axis,amount){feet[axis]+=amount;if(collides(feet)){feet[axis]-=amount;return false}return true}
+function simulate(dt){
+ const f=Number(keys.has('KeyW'))-Number(keys.has('KeyS')),s=Number(keys.has('KeyD'))-Number(keys.has('KeyA')),speed=5*dt/(Math.hypot(f,s)||1);
+ move('x',(s*Math.cos(yaw)-f*Math.sin(yaw))*speed);move('z',(-f*Math.cos(yaw)-s*Math.sin(yaw))*speed);
+ if(grounded&&keys.has('Space')){vy=7.6;grounded=false}vy=Math.max(-18,vy-21*dt);
+ if(move('y',vy*dt)){grounded=false}else{grounded=vy<0;vy=0}
+ if(feet.y<-15)respawn();
+}
+function trace(){
+ const o=camera.position.toArray(),d=camera.getWorldDirection(direction).toArray(), c=o.map(Math.floor), step=d.map(Math.sign);
+ const delta=d.map(v=>v===0?Infinity:Math.abs(1/v)), next=d.map((v,i)=>v===0?Infinity:((v>0?c[i]+1:c[i])-o[i])/v);let prev=null,t=0;
+ while(t<=6){if(get(...c)!==undefined)return {hit:c.slice(),prev};prev=c.slice();const a=next.indexOf(Math.min(...next));t=next[a];next[a]+=delta[a];c[a]+=step[a];}return null;
+}
+function hotbar(){ $('bar').innerHTML=types.map(([name,hex],i)=>`<div class="slot ${i===selected?'on':''}">${i+1}<i style="background:#${hex.toString(16)}"></i>${name}</div>`).join('') }
+hotbar();
+$('play').onclick=async()=>{try{await renderer.domElement.requestPointerLock()}catch{$('status').textContent='Mouse capture was blocked. Open the game in its own browser tab and try again.'}};
+document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===renderer.domElement;$('panel').hidden=locked;keys.clear();if(!locked)$('play').textContent='Resume world'});
+document.addEventListener('pointerlockerror',()=>{$('status').textContent='Mouse capture was blocked. Open the game in its own browser tab and try again.'});
+addEventListener('blur',()=>keys.clear());addEventListener('keydown',e=>{if(!locked)return;keys.add(e.code);if(e.code==='Space')e.preventDefault();if(/^Digit[1-6]$/.test(e.code)){selected=Number(e.code.slice(-1))-1;hotbar()}});addEventListener('keyup',e=>keys.delete(e.code));
+addEventListener('mousemove',e=>{if(locked){yaw-=e.movementX*.0022;pitch=T.MathUtils.clamp(pitch-e.movementY*.0022,-1.55,1.55);camera.rotation.set(pitch,yaw,0,'YXZ')}});
+addEventListener('wheel',e=>{if(locked&&e.deltaY){selected=(selected+Math.sign(e.deltaY)+types.length)%types.length;hotbar()}},{passive:true});
+addEventListener('contextmenu',e=>{if(locked)e.preventDefault()});
+addEventListener('mousedown',e=>{
+ if(!locked||(e.button!==0&&e.button!==2))return;const target=trace();if(!target)return;
+ const pos=e.button===0?target.hit:target.prev;if(!pos)return;const [x,y,z]=pos,k=key(...pos);
+ if(e.button===0){if(y===0)return;world.delete(k);edits[k]=null}else{
+  if(Math.abs(x)>limit||Math.abs(z)>limit||y<1||y>38||get(...pos)!==undefined)return;
+  put(x,y,z,selected);if(collides(feet)){world.delete(k);return}edits[k]=selected;
+ }
+ try{localStorage.setItem(saveKey,JSON.stringify(edits))}catch{$('status').textContent='Browser storage is unavailable or full. New edits may not be saved.'}rebuild();
+});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+let last=performance.now();renderer.setAnimationLoop(now=>{
+ const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;if(locked){const n=Math.max(1,Math.ceil(dt/.01));for(let i=0;i<n;i++)simulate(dt/n)}
+ camera.position.set(feet.x,feet.y+1.62,feet.z);const target=locked?trace():null;focus.visible=!!target;if(target)focus.position.set(...target.hit.map(v=>v+.5));renderer.render(scene,camera);
+});
+</script></html>
